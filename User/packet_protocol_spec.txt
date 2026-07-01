@@ -1,0 +1,364 @@
+STM32_Chassis_Controller 上位机通讯协议说明
+============================================
+
+本文档描述上位机与下位机之间的 packet 二进制通讯协议。
+发送和接收都使用同一种帧格式：
+
+    AA BB cmd_or_type length payload checksum
+
+注意：串口发送的是原始字节流，不是 ASCII 字符串。
+例如 `AA BB 04 10 ...` 表示发送字节 `0xAA 0xBB 0x04 0x10 ...`。
+
+
+1. 串口参数
+-----------
+
+packet 通讯串口参数：
+
+    BaudRate    115200
+    DataBits    8
+    StopBits    1
+    Parity      None
+    FlowControl None
+
+
+2. 通用帧格式
+-------------
+
+完整帧结构：
+
+    byte[0]          0xAA
+    byte[1]          0xBB
+    byte[2]          cmd_or_type
+    byte[3]          length
+    byte[4..]        payload
+    last byte        checksum
+
+字段含义：
+
+    0xAA 0xBB     固定帧头
+    cmd_or_type   上位机下发时表示命令 cmd；下位机上报时表示数据类型 type
+    length        payload 字节数，不包含帧头、cmd_or_type、length、checksum
+    payload       数据区，可以为空
+    checksum      校验和
+
+完整帧长度：
+
+    frame_len = length + 5
+
+当前下位机接收缓冲限制下，建议上位机下发帧满足：
+
+    frame_len <= 255
+    length <= 250
+
+当前已定义的常用 payload 都远小于该限制。
+
+
+3. checksum 计算
+----------------
+
+checksum 是从帧头到 payload 最后一个字节的逐字节求和低 8 位。
+
+计算范围：
+
+    0xAA + 0xBB + cmd_or_type + length + payload[0] + ... + payload[length - 1]
+
+计算公式：
+
+    checksum = sum(bytes_before_checksum) & 0xFF
+
+checksum 字节本身不参与计算。
+
+例：
+
+    AA BB 82 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7
+
+校验：
+
+    0xAA + 0xBB + 0x82 + 0x10 + 16 个 0x00 = 0x1F7
+    0x1F7 & 0xFF = 0xF7
+
+
+4. 数据编码
+-----------
+
+float 使用 IEEE754 float32，小端序 little-endian。
+
+常用值：
+
+    0.0f      -> 00 00 00 00
+    1.0f      -> 00 00 80 3F
+    2.0f      -> 00 00 00 40
+    3.0f      -> 00 00 40 40
+    8.8f      -> CD CC 0C 41
+    500.0f    -> 00 00 FA 43
+    1000.0f   -> 00 00 7A 44
+
+Python 打包：
+
+    import struct
+
+    payload = struct.pack("<ffff", 1.0, 1.0, 500.0, 1000.0)
+
+Python 解包：
+
+    values = struct.unpack("<ffff", payload)
+
+
+5. 上位机下发命令
+-----------------
+
+上位机发送给下位机时，`cmd_or_type` 表示命令 cmd。
+
+当前下发命令：
+
+    0x01  MOTOR       底盘 4 路电机目标角速度
+    0x02  STEPPER     步进电机目标绝对步数
+    0x03  SET_PID     PID 参数设置，当前不建议上位机使用
+    0x04  BUS_SERVO   总线舵机业务命令
+
+不要发送：
+
+    0x00  保留
+    0x05  无效哨兵值
+
+
+5.1 底盘电机命令 0x01
+
+payload 固定为 4 个 float32：
+
+    float[0]  motor0 目标角速度，rad/s
+    float[1]  motor1 目标角速度，rad/s
+    float[2]  motor2 目标角速度，rad/s
+    float[3]  motor3 目标角速度，rad/s
+
+电机顺序：
+
+    motor0  LF 左前
+    motor1  RF 右前
+    motor2  LR 左后
+    motor3  RR 右后
+
+示例：发送 `[8.8, 0.0, 8.8, 0.0]`
+
+    AA BB 01 10 CD CC 0C 41 00 00 00 00 CD CC 0C 41 00 00 00 00 42
+
+示例：四路停止 `[0.0, 0.0, 0.0, 0.0]`
+
+    AA BB 01 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 76
+
+
+5.2 步进电机命令 0x02
+
+payload 固定为 1 个 float32：
+
+    float[0]  target_steps
+
+`target_steps` 表示目标绝对步数位置，不是相对步数，允许范围为 `0..665`。
+逻辑位置增大时，电机实际输出负方向脉冲。
+
+示例：目标绝对位置 665 步
+
+    AA BB 02 04 00 40 26 44 15
+
+
+5.3 PID 命令 0x03
+
+该命令当前下位机内部处理格式尚未完全统一，不建议上位机使用。
+上位机软件可以先保留该命令号，不作为常规控制功能发送。
+
+
+5.4 总线舵机命令 0x04
+
+payload 由 2 到 4 个 float32 组成。
+
+通用字段：
+
+    float[0]  servo_cmd
+    float[1]  servo_no 或 probe_id
+    float[2]  position 或 new_id
+    float[3]  duration_ms
+
+舵机子命令：
+
+    servo_cmd = 1.0  设置位置
+    servo_cmd = 2.0  修改硬件 ID
+    servo_cmd = 3.0  探测硬件 ID
+    servo_cmd = 4.0  读取当前位置
+
+设置位置 payload：
+
+    float[0]  1.0
+    float[1]  servo_no
+    float[2]  position
+    float[3]  duration_ms
+
+示例：舵机 1 在 1000 ms 内运动到位置 500
+
+    AA BB 04 10 00 00 80 3F 00 00 80 3F 00 00 FA 43 00 00 7A 44 F2
+
+修改硬件 ID payload：
+
+    float[0]  2.0
+    float[1]  servo_no
+    float[2]  new_id
+
+示例：将逻辑舵机 1 的硬件 ID 改为 5
+
+    AA BB 04 0C 00 00 00 40 00 00 80 3F 00 00 A0 40 54
+
+探测硬件 ID payload：
+
+    float[0]  3.0
+    float[1]  probe_id
+
+示例：探测硬件 ID 1
+
+    AA BB 04 08 00 00 40 40 00 00 80 3F B0
+
+读取当前位置 payload：
+
+    float[0]  4.0
+    float[1]  servo_no
+
+示例：读取逻辑舵机 1 的当前位置
+
+    AA BB 04 08 00 00 80 40 00 00 80 3F F0
+
+读取成功后，下位机返回 `0x84 SERVO_STATE`：
+
+    float[0]  servo_no
+    float[1]  position
+
+
+6. 下位机上报数据
+-----------------
+
+下位机发送给上位机时，`cmd_or_type` 表示数据类型 type。
+
+当前类型号：
+
+    0x80  ACK          预留
+    0x81  ERROR        预留
+    0x82  MOTOR_STATE  电机状态，上报 4 路当前角速度
+    0x83  STEPPER_STATE  步进电机状态
+    0x84  SERVO_STATE  舵机状态，上报逻辑编号和当前位置
+
+当前实际使用的上报类型是 `0x82 MOTOR_STATE` 和 `0x84 SERVO_STATE`。
+
+
+6.1 电机状态上报 0x82
+
+payload 固定为 4 个 float32：
+
+    float[0]  motor0 当前角速度，rad/s
+    float[1]  motor1 当前角速度，rad/s
+    float[2]  motor2 当前角速度，rad/s
+    float[3]  motor3 当前角速度，rad/s
+
+完整帧格式：
+
+    AA BB 82 10 payload[16] checksum
+
+示例：4 路当前角速度都为 0.0
+
+    AA BB 82 10 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7
+
+解析结果：
+
+    motor0 = 0.0
+    motor1 = 0.0
+    motor2 = 0.0
+    motor3 = 0.0
+
+
+7. 上位机解析流程
+-----------------
+
+上位机接收下位机数据时，建议按状态机解析：
+
+    1. 查找 0xAA
+    2. 下一个字节必须是 0xBB，否则重新查找 0xAA
+    3. 读取 cmd_or_type
+    4. 读取 length
+    5. 继续读取 length 个 payload 字节
+    6. 读取 checksum
+    7. 计算 checksum 并比较
+    8. 根据 cmd_or_type 解析 payload
+
+如果 checksum 不匹配，丢弃该帧并继续查找下一帧头。
+
+Python 接收解析示例：
+
+    import struct
+
+    def checksum(data):
+        return sum(data) & 0xFF
+
+    def parse_frame(frame):
+        if len(frame) < 5:
+            raise ValueError("frame too short")
+        if frame[0] != 0xAA or frame[1] != 0xBB:
+            raise ValueError("bad header")
+
+        msg_type = frame[2]
+        length = frame[3]
+        expected_len = length + 5
+        if len(frame) != expected_len:
+            raise ValueError("bad length")
+
+        if checksum(frame[:-1]) != frame[-1]:
+            raise ValueError("bad checksum")
+
+        payload = frame[4:4 + length]
+        return msg_type, payload
+
+    frame = bytes([
+        0xAA, 0xBB, 0x82, 0x10,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+        0xF7,
+    ])
+
+    msg_type, payload = parse_frame(frame)
+    if msg_type == 0x82:
+        motor0, motor1, motor2, motor3 = struct.unpack("<ffff", payload)
+
+
+8. 上位机组包流程
+-----------------
+
+上位机发送命令时按以下流程：
+
+    1. 选择 cmd
+    2. 按命令格式打包 payload
+    3. length = len(payload)
+    4. 拼接 AA BB cmd length payload
+    5. 计算 checksum
+    6. 追加 checksum
+    7. 发送原始字节
+
+Python 组包示例：
+
+    import struct
+
+    def build_packet(cmd, payload):
+        frame = bytearray([0xAA, 0xBB, cmd, len(payload)])
+        frame += payload
+        frame.append(sum(frame) & 0xFF)
+        return bytes(frame)
+
+    payload = struct.pack("<ffff", 1.0, 1.0, 500.0, 1000.0)
+    frame = build_packet(0x04, payload)
+
+
+9. 常见错误
+-----------
+
+    1. 把 "AA BB 04 ..." 当字符串发送，而不是发送原始字节
+    2. length 写成 float 个数，而不是 payload 字节数
+    3. checksum 把最后的 checksum 字节也算进去了
+    4. float 使用了大端序，正确是 little-endian
+    5. 上位机按 ASCII 协议发送，当前 packet 协议不接收 ASCII 命令

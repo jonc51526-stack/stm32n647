@@ -1,0 +1,22 @@
+﻿target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+    Utils/pid.c
+    Utils/filtering.c
+    Utils/SEGGER_RTT.c
+    Utils/SEGGER_RTT_printf.c
+    Protocol/command_protocol.c
+    Protocol/packet_protocol.c
+    Protocol/serial_servo_protocol.c
+    Portings/uart_porting.c
+    Portings/encoder_motor_porting.c
+    Portings/stepper_motor_porting.c
+    Portings/serial_servo_porting.c
+    Portings/internal_flash_porting.c
+    Peripherals/encoder_motor_peripherals.c
+    Peripherals/stepper_motor_peripherals.c
+    Peripherals/serial_servo_peripherals.c
+    System/communication_task.c
+    System/chassis_task.c
+    System/stepper_task.c
+    System/packet_task.c
+    System/serial_servo_task.c
+)

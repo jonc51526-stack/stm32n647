@@ -1,0 +1,186 @@
+STM32 chassis controller User directory refactor plan
+
+Goal
+----
+Refactor the current User/Inc and User/Src flat structure into clearer layers.
+The key design rule is:
+
+- System task code must not directly use HAL, htim, huart, GPIO, or DMA.
+- Portings owns all STM32 HAL bindings and board-specific resources.
+- Peripherals owns device logic and object/state definitions.
+- Protocol owns command parsing and packet encode/decode.
+- Utils owns reusable algorithms such as PID and filtering.
+
+Target directory layout
+-----------------------
+User/
+  System/
+    communication_task.c/.h
+    chassis_task.c/.h
+    stepper_task.c/.h
+
+  Peripherals/
+    encoder_motor.c/.h
+    stepper_motor.c/.h
+
+  Portings/
+    uart_porting.c/.h
+    encoder_motor_porting.c/.h
+    stepper_motor_porting.c/.h
+
+  Protocol/
+    command_protocol.c/.h
+    packet_protocol.c/.h
+
+  Utils/
+    pid.c/.h
+    filtering.c/.h
+
+No IMU refactor is planned. The old QMI8658 files can stay in User/Inc and User/Src during migration, but they should not be moved into the new structure unless IMU support is needed later.
+
+Layer responsibilities
+----------------------
+System:
+- FreeRTOS task entry functions and task flow.
+- Queue/semaphore usage at the business level.
+- Command dispatch.
+- Chassis control loop.
+- Stepper control loop.
+- Should call Portings, Peripherals, Protocol, and Utils APIs.
+- Must not directly call HAL APIs or use htim/huart/GPIO/DMA handles.
+
+Portings:
+- STM32-specific bindings.
+- HAL calls.
+- UART/DMA receive and transmit.
+- TIM encoder/PWM start and counter read.
+- PWM compare update.
+- GPIO direction/enable pin control.
+- printf redirection if needed.
+
+Peripherals:
+- Device object/state logic.
+- Encoder motor state, speed, target, current PWM.
+- Stepper motor state, current position, target position, running flag.
+- Should avoid direct board-specific handles such as htim1, huart1, GPIOC.
+
+Protocol:
+- String command parsing such as MOTOR, GET, STEPPER, SET_PID.
+- Packet protocol encode/decode if binary packets are added later.
+- Should not include main.h or depend on HAL.
+
+Utils:
+- PID algorithm.
+- Filtering algorithm.
+- Reusable math/control utilities.
+
+Recommended migration order
+---------------------------
+1. Migrate Utils.
+   Move/copy:
+   - User/Inc/pid.h -> User/Utils/pid.h
+   - User/Src/pid.c -> User/Utils/pid.c
+   - User/Inc/filtering.h -> User/Utils/filtering.h
+   - User/Src/filtering.c -> User/Utils/filtering.c
+   Keep behavior unchanged at first.
+
+2. Migrate command protocol.
+   From old communication.h/c, move command parsing into:
+   - User/Protocol/command_protocol.h
+   - User/Protocol/command_protocol.c
+   Move items such as:
+   - CommandType
+   - CMD_STR_MOTOR, CMD_STR_GET, CMD_STR_STEPPER, CMD_STR_SET_PID
+   - MOTOR_PARAM_MAX
+   - command_protocol_parse()
+   - command_protocol_trim_whitespace() as static helper
+   - command_protocol_parse_float_array() as static helper
+   Protocol code should use standard C headers only where possible.
+
+3. Migrate UART porting.
+   From old communication.h/c, move HAL UART/DMA details into:
+   - User/Portings/uart_porting.h
+   - User/Portings/uart_porting.c
+   Move or wrap:
+   - UART_LOWER / UART_PRINTF definitions
+   - DMA rx buffers
+   - app rx buffers and rx length
+   - _write() printf redirection
+   - uart_init()
+   - HAL_UARTEx_RxEventCallback()
+   Expose clean APIs for System, for example:
+   - uart_porting_init()
+   - uart_porting_wait_rx(timeout)
+   - uart_porting_read(buf, max_len)
+   - uart_porting_write(data, len)
+
+4. Migrate encoder motor.
+   Split old motor.c/h encoder motor parts into:
+   - User/Peripherals/encoder_motor.c/.h
+   - User/Portings/encoder_motor_porting.c/.h
+   Peripherals should hold motor state and logic.
+   Portings should hold TIM/PWM/encoder HAL bindings.
+   System should only call clean APIs, not HAL.
+
+5. Migrate stepper motor.
+   Split old motor.c/h stepper parts into:
+   - User/Peripherals/stepper_motor.c/.h
+   - User/Portings/stepper_motor_porting.c/.h
+   Peripherals should hold stepper state.
+   Portings should hold TIM14, GPIO enable, GPIO direction, and PWM/HAL code.
+
+6. Implement System task entry files.
+   - User/System/communication_task.c/.h
+     Wait for UART rx through uart_porting, parse commands through command_protocol, dispatch to queues.
+   - User/System/chassis_task.c/.h
+     Chassis control is the four encoder motors control loop. It may use PID and filtering. It should call encoder_motor_porting APIs, not HAL directly.
+   - User/System/stepper_task.c/.h
+     Wait for stepper command queue and call stepper_motor_porting APIs.
+
+7. Connect freertos.c.
+   In Core/Src/freertos.c, keep CubeMX-generated task function shells.
+   Inside USER CODE blocks, only call System task entries:
+   - communication_task_entry(argument)
+   - chassis_task_entry(argument)
+   - stepper_task_entry(argument)
+   Include the System task headers inside USER CODE include blocks.
+
+8. Update CMake.
+   Replace old User/Src module compilation gradually.
+   Do not compile old and new versions of the same module at the same time.
+   Eventually include:
+   - User/Utils/*.c
+   - User/Protocol/*.c
+   - User/Peripherals/*.c
+   - User/Portings/*.c
+   - User/System/*.c
+   Add include paths for each new folder.
+
+9. Remove or ignore old flat files after migration.
+   User/Inc and User/Src may remain temporarily.
+   After migration, avoid including old headers accidentally.
+   Remove old sources from build first, then delete or archive later if desired.
+
+Placement rules
+---------------
+If code uses HAL, htim, huart, GPIO, DMA, or board pin/channel macros:
+  Put it in Portings.
+
+If code describes device state or reusable device operations:
+  Put it in Peripherals.
+
+If code parses commands or serializes/deserializes packets:
+  Put it in Protocol.
+
+If code is a FreeRTOS task, queue dispatcher, or system workflow:
+  Put it in System.
+
+If code is PID, filtering, limit, or math helper:
+  Put it in Utils.
+
+Current project scope
+---------------------
+- Chassis control means direct four encoder motor control.
+- A separate Chassis folder is not required now.
+- The task name chassis_task is still appropriate because it represents the chassis control task, even if there is no separate chassis kinematics module.
+- IMU support is not planned for this refactor.

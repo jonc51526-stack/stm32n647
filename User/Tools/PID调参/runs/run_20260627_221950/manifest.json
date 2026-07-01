@@ -1,0 +1,47 @@
+{
+  "config": {
+    "serial": {
+      "port": "COM7",
+      "baudrate": 115200,
+      "timeout_s": 0.05
+    },
+    "test": {
+      "target_omega": 6.0,
+      "stop_s": 0.5,
+      "step_s": 3.0,
+      "tail_s": 0.5
+    },
+    "pid": [
+      {
+        "motor_id": 0,
+        "kp": 3800.0,
+        "ki": 35.0,
+        "kd": 0.0
+      },
+      {
+        "motor_id": 1,
+        "kp": 3800.0,
+        "ki": 28.0,
+        "kd": 0.0
+      },
+      {
+        "motor_id": 2,
+        "kp": 3800.0,
+        "ki": 28.0,
+        "kd": 0.0
+      },
+      {
+        "motor_id": 3,
+        "kp": 3800.0,
+        "ki": 35.0,
+        "kd": 0.0
+      }
+    ],
+    "output": {
+      "runs_dir": "runs"
+    }
+  },
+  "sample_rows": 2972,
+  "pt_frames": 743,
+  "seq_gaps": []
+}
