@@ -67,8 +67,6 @@ typedef funcptr funcptr_NS;
 
 /* USER CODE END EM */
 
-void HAL_TIM_MspPostInit(TIM_HandleTypeDef *htim);
-
 /* Exported functions prototypes ---------------------------------------------*/
 void Error_Handler(void);
 
@@ -129,6 +127,25 @@ void Error_Handler(void);
 #define E2B_EXTI_IRQn EXTI5_IRQn
 
 /* USER CODE BEGIN Private defines */
+#ifndef KEY0_Pin
+#define KEY0_Pin GPIO_PIN_6
+#define KEY0_GPIO_Port GPIOC
+#endif
+
+#ifndef KEY1_Pin
+#define KEY1_Pin GPIO_PIN_1
+#define KEY1_GPIO_Port GPIOD
+#endif
+
+#ifndef KEY2_Pin
+#define KEY2_Pin GPIO_PIN_11
+#define KEY2_GPIO_Port GPIOG
+#endif
+
+#ifndef KEY_UP_Pin
+#define KEY_UP_Pin GPIO_PIN_13
+#define KEY_UP_GPIO_Port GPIOC
+#endif
 
 /* USER CODE END Private defines */
 

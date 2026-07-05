@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+﻿cmake_minimum_required(VERSION 3.22)
 
 #
 # This file is generated only once,
@@ -64,6 +64,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/encoder.c
     Core/Src/mpu9250.c
     Core/Src/car_control.c
+    Core/Src/debug_uart.c
+    Core/Src/car_action.c
 )
 
 # Link directories setup

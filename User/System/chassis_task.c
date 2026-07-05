@@ -3,6 +3,7 @@
 #include "encoder_motor_peripherals.h"
 #include "encoder_motor_porting.h"
 #include "log.h"
+#include "mpu9250.h"
 #include "packet_protocol.h"
 #include "pid.h"
 #include "uart_porting.h"
@@ -25,11 +26,35 @@
 #define CHASSIS_TARGET_SIGN_EPS 1e-3f           // 目标速度符号判断阈值，避免低速噪声引起的频繁PID清零
 #define CHASSIS_MOTOR_CMD_TIMEOUT_MS 2000U       // 底盘电机命令超时时间，单位ms，超过这个时间未收到新命令则认为目标速度为0
 
+#define CHASSIS_DEG_TO_RAD 0.017453292519943295f
+#define CHASSIS_STRAIGHT_TARGET_TOLERANCE_RATIO 0.10f
+#define CHASSIS_YAW_RATE_TARGET_RAD_S 0.0f
+#define CHASSIS_YAW_RATE_CORRECTION_SIGN 1.0f
+#define CHASSIS_YAW_RATE_FILTER_ALPHA 0.35f
+#define CHASSIS_YAW_RATE_DIFF_LIMIT_RATIO 0.35f
+#define CHASSIS_YAW_RATE_DIFF_MAX_RAD_S 4.0f
+
+static const PID_PositionConfig_t CHASSIS_YAW_RATE_PID_CONFIG = {
+    .Kp = 0.8f,
+    .Ki = 0.02f,
+    .Kd = 0.0f,
+    .output_max = CHASSIS_YAW_RATE_DIFF_MAX_RAD_S,
+    .output_min = -CHASSIS_YAW_RATE_DIFF_MAX_RAD_S,
+    .integral_max = 2.0f,
+    .integral_min = -2.0f,
+    .integral_sep_threshold = 0.8f,
+    .deriv_filter_alpha = 0.35f,
+};
+
 extern osMessageQueueId_t ChassisMotor_QueueHandle;
 extern osMessageQueueId_t Set_PID_QueueHandle;
 extern osSemaphoreId_t Chassis_Ctrl_SemaphoreHandle;
 
 static EncoderMotor_t chassis_motors[ENCODER_MOTOR_COUNT];
+static float chassis_base_target_omega[ENCODER_MOTOR_COUNT] = {0.0f};
+static PID_Position_t chassis_yaw_rate_pid;
+static float chassis_yaw_rate_filtered_rad_s = 0.0f;
+static uint8_t chassis_yaw_rate_filter_ready = 0U;
 static volatile uint8_t tune_stream_enabled = 0U;           // PID调参数据流输出开关
 static uint32_t tune_stream_seq = 0U;       // PID调参数据流输出序号
 static volatile uint8_t chassis_motor_cmd_timeout_armed = 0U;       // 底盘电机命令超时
@@ -204,12 +229,145 @@ static uint8_t chassis_task_has_motion_target(const float target_omega[ENCODER_M
     return 0U;
 }
 
-/**
- * @brief 设置单个电机目标角速度，并在停止或正负换向时清除PID历史状态
- * @param motor_id 电机ID，范围0-3
- * @param target_omega 新目标轮胎角速度
- * @retval 无
- */
+/* Yaw-rate outer loop helpers. They only adjust straight-line targets. */
+static float chassis_task_limit_float(float value, float min_value, float max_value)
+{
+    if (value > max_value) {
+        return max_value;
+    }
+    if (value < min_value) {
+        return min_value;
+    }
+    return value;
+}
+
+static float chassis_task_max_abs_target(const float target_omega[ENCODER_MOTOR_COUNT])
+{
+    float max_abs = 0.0f;
+
+    for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
+        float abs_target = fabsf(target_omega[i]);
+        if (abs_target > max_abs) {
+            max_abs = abs_target;
+        }
+    }
+
+    return max_abs;
+}
+
+static uint8_t chassis_task_straight_close_abs(float a, float b)
+{
+    float abs_a = fabsf(a);
+    float abs_b = fabsf(b);
+    float max_abs = (abs_a > abs_b) ? abs_a : abs_b;
+
+    if (max_abs < CHASSIS_TARGET_SIGN_EPS) {
+        return 1U;
+    }
+
+    return (fabsf(abs_a - abs_b) <= (max_abs * CHASSIS_STRAIGHT_TARGET_TOLERANCE_RATIO)) ? 1U : 0U;
+}
+
+static uint8_t chassis_task_is_straight_target(const float target_omega[ENCODER_MOTOR_COUNT])
+{
+    if (!chassis_task_has_motion_target(target_omega)) {
+        return 0U;
+    }
+
+    return (chassis_task_same_sign(target_omega[0], target_omega[1]) &&
+            chassis_task_same_sign(target_omega[0], target_omega[2]) &&
+            chassis_task_same_sign(target_omega[0], target_omega[3]) &&
+            chassis_task_straight_close_abs(target_omega[0], target_omega[1]) &&
+            chassis_task_straight_close_abs(target_omega[0], target_omega[2]) &&
+            chassis_task_straight_close_abs(target_omega[0], target_omega[3])) ? 1U : 0U;
+}
+
+static void chassis_task_set_base_target_omega(const float target_omega[ENCODER_MOTOR_COUNT])
+{
+    for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
+        chassis_base_target_omega[i] = target_omega[i];
+    }
+}
+
+static void chassis_task_reset_yaw_outer_loop(void)
+{
+    pid_utils_position_reset(&chassis_yaw_rate_pid);
+    chassis_yaw_rate_filtered_rad_s = 0.0f;
+    chassis_yaw_rate_filter_ready = 0U;
+}
+
+static uint8_t chassis_task_read_yaw_rate_rad_s(float *yaw_rate_rad_s)
+{
+    float gyro_z_dps;
+
+    if (yaw_rate_rad_s == NULL) {
+        return 0U;
+    }
+
+    if ((MPU9250_IsReady() == 0U) || (MPU9250_IsGyroZCalibrated() == 0U)) {
+        return 0U;
+    }
+
+    if (MPU9250_ReadGyroZ(&gyro_z_dps) != HAL_OK) {
+        return 0U;
+    }
+
+    *yaw_rate_rad_s = gyro_z_dps * CHASSIS_DEG_TO_RAD;
+    return 1U;
+}
+
+static float chassis_task_filter_yaw_rate(float yaw_rate_rad_s)
+{
+    if (chassis_yaw_rate_filter_ready == 0U) {
+        chassis_yaw_rate_filtered_rad_s = yaw_rate_rad_s;
+        chassis_yaw_rate_filter_ready = 1U;
+    } else {
+        chassis_yaw_rate_filtered_rad_s =
+            CHASSIS_YAW_RATE_FILTER_ALPHA * yaw_rate_rad_s +
+            (1.0f - CHASSIS_YAW_RATE_FILTER_ALPHA) * chassis_yaw_rate_filtered_rad_s;
+    }
+
+    return chassis_yaw_rate_filtered_rad_s;
+}
+
+static void chassis_task_apply_yaw_outer_loop(float target_omega[ENCODER_MOTOR_COUNT])
+{
+    float yaw_rate_rad_s;
+    float yaw_rate_filtered_rad_s;
+    float delta_diff;
+    float delta_limit;
+    float half_delta;
+    float max_target_abs;
+
+    if (!chassis_task_is_straight_target(target_omega)) {
+        chassis_task_reset_yaw_outer_loop();
+        return;
+    }
+
+    if (chassis_task_read_yaw_rate_rad_s(&yaw_rate_rad_s) == 0U) {
+        chassis_task_reset_yaw_outer_loop();
+        return;
+    }
+
+    yaw_rate_filtered_rad_s = chassis_task_filter_yaw_rate(yaw_rate_rad_s);
+    delta_diff = pid_utils_position_calculate(
+        &chassis_yaw_rate_pid,
+        CHASSIS_YAW_RATE_TARGET_RAD_S,
+        yaw_rate_filtered_rad_s
+    ) * CHASSIS_YAW_RATE_CORRECTION_SIGN;
+
+    max_target_abs = chassis_task_max_abs_target(target_omega);
+    delta_limit = max_target_abs * CHASSIS_YAW_RATE_DIFF_LIMIT_RATIO;
+    delta_limit = chassis_task_limit_float(delta_limit, 0.0f, CHASSIS_YAW_RATE_DIFF_MAX_RAD_S);
+    delta_diff = chassis_task_limit_float(delta_diff, -delta_limit, delta_limit);
+    half_delta = 0.5f * delta_diff;
+
+    target_omega[0] += half_delta;
+    target_omega[2] += half_delta;
+    target_omega[1] -= half_delta;
+    target_omega[3] -= half_delta;
+}
+
 static void chassis_task_set_motor_target_omega(uint8_t motor_id, float target_omega)
 {
     if (motor_id >= ENCODER_MOTOR_COUNT) {
@@ -224,6 +382,23 @@ static void chassis_task_set_motor_target_omega(uint8_t motor_id, float target_o
     encoder_motor_peripherals_set_target_omega(&chassis_motors[motor_id], target_omega);
 }
 
+static void chassis_task_apply_corrected_motor_targets(void)
+{
+    float corrected_target_omega[ENCODER_MOTOR_COUNT];
+
+    for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
+        corrected_target_omega[i] = chassis_base_target_omega[i];
+    }
+
+    if (tune_stream_enabled == 0U) {
+        chassis_task_apply_yaw_outer_loop(corrected_target_omega);
+    }
+
+    for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
+        chassis_task_set_motor_target_omega(i, corrected_target_omega[i]);
+    }
+}
+
 /**
  * @brief 停止所有底盘电机目标并清除PID历史状态
  * @retval 无
@@ -231,9 +406,11 @@ static void chassis_task_set_motor_target_omega(uint8_t motor_id, float target_o
 static void chassis_task_stop_all_motors(void)
 {
     for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
+        chassis_base_target_omega[i] = 0.0f;
         chassis_task_set_motor_target_omega(i, 0.0f);
         chassis_motors[i].current_pwm = 0.0f;
     }
+    chassis_task_reset_yaw_outer_loop();
 }
 
 /**
@@ -384,6 +561,7 @@ void chassis_task_entry(void *argument)
     for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
         encoder_motor_peripherals_init_with_motor_id(&chassis_motors[i], i);
     }
+    pid_utils_position_init_with_config(&chassis_yaw_rate_pid, &CHASSIS_YAW_RATE_PID_CONFIG);
 
     for (;;) {
         if (xSemaphoreTake(Chassis_Ctrl_SemaphoreHandle, portMAX_DELAY) == pdTRUE) {
@@ -401,6 +579,8 @@ void chassis_task_entry(void *argument)
                     }
                 }
             }
+
+            chassis_task_apply_corrected_motor_targets();
 
             for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
                 int16_t delta_count = encoder_motor_porting_read_delta_count(i);
@@ -471,12 +651,14 @@ void chassis_set_speed_task_entry(void *argument)
                 );
             }
 
+            chassis_task_set_base_target_omega(chassis_params);
+
             for (uint8_t i = 0; i < ENCODER_MOTOR_COUNT; i++) {
                 chassis_task_set_motor_target_omega(i, chassis_params[i]);
             }
 
             chassis_last_motor_cmd_ms = chassis_task_now_ms();
-            chassis_motor_cmd_timeout_armed = chassis_task_has_motion_target(chassis_params);
+            chassis_motor_cmd_timeout_armed = chassis_task_has_motion_target(chassis_base_target_omega);
             chassis_motor_cmd_timeout_latched = 0U;
 
             LOG_DEBUG("set chassis speed: %.2f %.2f %.2f %.2f",
