@@ -97,9 +97,69 @@ static void App_BluetoothStartReceive(void)
   }
 }
 
+static uint8_t App_BluetoothTextToCommand(uint8_t data)
+{
+  switch (data)
+  {
+    case 'F':
+    case 'f':
+    case 'A':
+    case 'a':
+    case 'B':
+    case 'b':
+      return BT_CMD_FORWARD;
+
+    case 'S':
+    case 's':
+    case 'C':
+    case 'c':
+      return BT_CMD_STOP;
+
+    case 'L':
+    case 'l':
+    case 'D':
+    case 'd':
+      return BT_CMD_LEFT;
+
+    case 'R':
+    case 'r':
+    case 'E':
+    case 'e':
+      return BT_CMD_RIGHT;
+
+    default:
+      return 0U;
+  }
+}
+
+static void App_BluetoothQueueCommand(uint8_t cmd)
+{
+  bt_packet_buf[0] = BT_PACKET_HEAD;
+  bt_packet_buf[1] = 4U;
+  bt_packet_buf[2] = cmd;
+  bt_packet_buf[3] = (uint8_t)(BT_PACKET_HEAD + 4U + cmd);
+  bt_packet_size = 4U;
+  bt_packet_ready = 1U;
+}
+
 static void App_BluetoothHandleByte(uint8_t data)
 {
+  uint8_t text_cmd;
+
   bt_last_rx_tick = HAL_GetTick();
+
+  if ((bt_rx_state == 0U) && (data != BT_PACKET_HEAD))
+  {
+    if ((bt_packet_ready == 0U) && (bt_packet_overflow == 0U))
+    {
+      text_cmd = App_BluetoothTextToCommand(data);
+      if (text_cmd != 0U)
+      {
+        App_BluetoothQueueCommand(text_cmd);
+      }
+    }
+    return;
+  }
 
   if ((bt_packet_ready != 0U) || (bt_packet_overflow != 0U))
   {
@@ -277,7 +337,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   DebugUart_SendString(&huart1, "\r\n[USART1] uart test start, 115200 8N1\r\n");
-  DebugUart_SendString(&huart1, "[BT] USART3 bluetooth start, 115200 8N1\r\n");
+  DebugUart_SendString(&huart1, "[BT] USART3 bluetooth start, 9600 8N1\r\n");
 
   if (CarControl_Init(&htim8) != HAL_OK)
   {

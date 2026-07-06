@@ -1,5 +1,6 @@
 ﻿#include "car_action.h"
 #include "car_control.h"
+#include "camera_servo.h"
 #include "debug_uart.h"
 #include "mpu9250.h"
 #include "usart.h"
@@ -7,6 +8,7 @@
 void CarAction_StartStraight(void)
 {
   DebugUart_SendString(&huart1, "[CAR] start straight\r\n");
+  CameraServo_Center();
   CarControl_ForwardYawHold(CAR_STRAIGHT_BASE_PWM);
 }
 
@@ -26,6 +28,7 @@ void CarAction_TurnLeft90(void)
   }
 
   DebugUart_SendString(&huart1, "[CAR] turn left 90\r\n");
+  CameraServo_CompensateCarLeftTurn();
   CarControl_TurnAngle(90.0f);
 }
 
@@ -39,5 +42,6 @@ void CarAction_TurnRight90(void)
   }
 
   DebugUart_SendString(&huart1, "[CAR] turn right 90\r\n");
+  CameraServo_CompensateCarRightTurn();
   CarControl_TurnAngle(-90.0f);
 }

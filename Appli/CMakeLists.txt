@@ -66,6 +66,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/car_control.c
     Core/Src/debug_uart.c
     Core/Src/car_action.c
+    Core/Src/camera_servo.c
 )
 
 # Link directories setup

@@ -55,6 +55,7 @@
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
+extern TIM_HandleTypeDef htim9;
 extern UART_HandleTypeDef huart3;
 /* USER CODE BEGIN EV */
 extern UART_HandleTypeDef huart3;
@@ -324,6 +325,20 @@ void EXTI11_IRQHandler(void)
   /* USER CODE BEGIN EXTI11_IRQn 1 */
 
   /* USER CODE END EXTI11_IRQn 1 */
+}
+
+/**
+  * @brief This function handles TIM9 global interrupt.
+  */
+void TIM9_IRQHandler(void)
+{
+  /* USER CODE BEGIN TIM9_IRQn 0 */
+
+  /* USER CODE END TIM9_IRQn 0 */
+  HAL_TIM_IRQHandler(&htim9);
+  /* USER CODE BEGIN TIM9_IRQn 1 */
+
+  /* USER CODE END TIM9_IRQn 1 */
 }
 
 /**

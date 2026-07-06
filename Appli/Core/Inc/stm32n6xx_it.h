@@ -64,6 +64,7 @@ void EXTI8_IRQHandler(void);
 void EXTI9_IRQHandler(void);
 void EXTI10_IRQHandler(void);
 void EXTI11_IRQHandler(void);
+void TIM9_IRQHandler(void);
 void USART3_IRQHandler(void);
 /* USER CODE BEGIN EFP */
 

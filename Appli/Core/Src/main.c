@@ -25,6 +25,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "camera_servo.h"
 #include "car_action.h"
 #include "car_control.h"
 #include "debug_uart.h"
@@ -333,6 +334,7 @@ int main(void)
   MX_I2C2_Init();
   MX_USART1_UART_Init();
   MX_USART3_UART_Init();
+  MX_TIM9_Init();
   SystemIsolation_Config();
   /* USER CODE BEGIN 2 */
 
@@ -343,6 +345,13 @@ int main(void)
   {
     Error_Handler();
   }
+
+  if (CameraServo_Init(&htim9) != HAL_OK)
+  {
+    DebugUart_SendString(&huart1, "[SERVO] TIM9_CH1 PF7 PWM start failed\r\n");
+    Error_Handler();
+  }
+  DebugUart_SendString(&huart1, "[SERVO] ready, TIM9_CH1 PF7\r\n");
 
   if (MPU9250_Init(&hi2c2) == HAL_OK)
   {
@@ -444,6 +453,7 @@ void PeriphCommonClock_Config(void)
   HAL_GPIO_ConfigPinAttributes(GPIOE,GPIO_PIN_5,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
   HAL_GPIO_ConfigPinAttributes(GPIOE,GPIO_PIN_6,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
   HAL_GPIO_ConfigPinAttributes(GPIOF,GPIO_PIN_2,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
+  HAL_GPIO_ConfigPinAttributes(GPIOF,GPIO_PIN_7,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
   HAL_GPIO_ConfigPinAttributes(GPIOG,GPIO_PIN_8,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
   HAL_GPIO_ConfigPinAttributes(GPIOG,GPIO_PIN_11,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
   HAL_GPIO_ConfigPinAttributes(GPIOG,GPIO_PIN_14,GPIO_PIN_SEC|GPIO_PIN_NPRIV);
