@@ -28,7 +28,6 @@ void CarAction_TurnLeft90(void)
   }
 
   DebugUart_SendString(&huart1, "[CAR] turn left 90\r\n");
-  CameraServo_CompensateCarLeftTurn();
   CarControl_TurnAngle(90.0f);
 }
 
@@ -42,6 +41,5 @@ void CarAction_TurnRight90(void)
   }
 
   DebugUart_SendString(&huart1, "[CAR] turn right 90\r\n");
-  CameraServo_CompensateCarRightTurn();
   CarControl_TurnAngle(-90.0f);
 }
