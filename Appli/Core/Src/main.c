@@ -52,6 +52,9 @@
 #define BT_CMD_STOP 0x43U
 #define BT_CMD_LEFT 0x44U
 #define BT_CMD_RIGHT 0x45U
+#define BT_CMD_SERVO_LEFT 0x46U
+#define BT_CMD_SERVO_RIGHT 0x47U
+#define BT_CMD_SERVO_CENTER 0x48U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -127,6 +130,18 @@ static uint8_t App_BluetoothTextToCommand(uint8_t data)
     case 'E':
     case 'e':
       return BT_CMD_RIGHT;
+
+    case 'I':
+    case 'i':
+      return BT_CMD_SERVO_LEFT;
+
+    case 'O':
+    case 'o':
+      return BT_CMD_SERVO_RIGHT;
+
+    case 'P':
+    case 'p':
+      return BT_CMD_SERVO_CENTER;
 
     default:
       return 0U;
@@ -296,6 +311,21 @@ static void App_BluetoothTask(void)
       CarAction_TurnRight90();
       break;
 
+    case BT_CMD_SERVO_LEFT:
+      DebugUart_SendString(&huart1, "[BT] servo left\r\n");
+      CarAction_ServoLookLeft();
+      break;
+
+    case BT_CMD_SERVO_RIGHT:
+      DebugUart_SendString(&huart1, "[BT] servo right\r\n");
+      CarAction_ServoLookRight();
+      break;
+
+    case BT_CMD_SERVO_CENTER:
+      DebugUart_SendString(&huart1, "[BT] servo center\r\n");
+      CarAction_ServoCenter();
+      break;
+
     default:
       DebugUart_SendString(&huart1, "[BT] unknown cmd 0x");
       DebugUart_SendHex8(&huart1, cmd);
@@ -393,6 +423,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     CarControl_10msTask();
+    CameraServo_Task10ms();
     App_BluetoothTask();
   }
   /* USER CODE END 3 */

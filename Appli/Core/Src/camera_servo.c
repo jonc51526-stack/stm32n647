@@ -6,9 +6,13 @@
 #define CAMERA_SERVO_CENTER_PULSE_US   1500U
 #define CAMERA_SERVO_MAX_PULSE_US      2400U
 #define CAMERA_SERVO_PWM_PERIOD_US     20000U
+#define CAMERA_SERVO_TASK_PERIOD_MS    10U
+#define CAMERA_SERVO_STEP_DEG_10MS     1U
 
 static TIM_HandleTypeDef *camera_servo_tim = NULL;
 static uint8_t camera_servo_angle_deg = CAMERA_SERVO_CENTER_ANGLE_DEG;
+static uint8_t camera_servo_target_angle_deg = CAMERA_SERVO_CENTER_ANGLE_DEG;
+static uint32_t camera_servo_last_task_tick = 0U;
 
 static uint16_t CameraServo_ClampPulseUs(uint16_t pulse_us)
 {
@@ -48,9 +52,45 @@ HAL_StatusTypeDef CameraServo_Init(TIM_HandleTypeDef *pwm_tim)
   }
 
   camera_servo_tim = pwm_tim;
-  CameraServo_Center();
+  CameraServo_SetAngle(CAMERA_SERVO_CENTER_ANGLE_DEG);
+  camera_servo_target_angle_deg = CAMERA_SERVO_CENTER_ANGLE_DEG;
+  camera_servo_last_task_tick = HAL_GetTick();
 
   return HAL_TIM_PWM_Start(camera_servo_tim, CAMERA_SERVO_TIM_CHANNEL);
+}
+
+void CameraServo_Task10ms(void)
+{
+  uint32_t now = HAL_GetTick();
+
+  if ((now - camera_servo_last_task_tick) < CAMERA_SERVO_TASK_PERIOD_MS)
+  {
+    return;
+  }
+  camera_servo_last_task_tick += CAMERA_SERVO_TASK_PERIOD_MS;
+
+  if (camera_servo_angle_deg < camera_servo_target_angle_deg)
+  {
+    uint8_t next_angle = (uint8_t)(camera_servo_angle_deg + CAMERA_SERVO_STEP_DEG_10MS);
+    if (next_angle > camera_servo_target_angle_deg)
+    {
+      next_angle = camera_servo_target_angle_deg;
+    }
+    CameraServo_SetAngle(next_angle);
+  }
+  else if (camera_servo_angle_deg > camera_servo_target_angle_deg)
+  {
+    uint8_t next_angle;
+    if ((camera_servo_angle_deg - camera_servo_target_angle_deg) <= CAMERA_SERVO_STEP_DEG_10MS)
+    {
+      next_angle = camera_servo_target_angle_deg;
+    }
+    else
+    {
+      next_angle = (uint8_t)(camera_servo_angle_deg - CAMERA_SERVO_STEP_DEG_10MS);
+    }
+    CameraServo_SetAngle(next_angle);
+  }
 }
 
 void CameraServo_SetPulseUs(uint16_t pulse_us)
@@ -85,20 +125,29 @@ void CameraServo_SetAngle(uint8_t angle_deg)
   camera_servo_angle_deg = angle_deg;
 }
 
+void CameraServo_SetTargetAngle(uint8_t angle_deg)
+{
+  if (angle_deg > CAMERA_SERVO_RIGHT_ANGLE_DEG)
+  {
+    angle_deg = CAMERA_SERVO_RIGHT_ANGLE_DEG;
+  }
+
+  camera_servo_target_angle_deg = angle_deg;
+}
+
 void CameraServo_Center(void)
 {
-  CameraServo_SetPulseUs(CAMERA_SERVO_CENTER_PULSE_US);
-  camera_servo_angle_deg = CAMERA_SERVO_CENTER_ANGLE_DEG;
+  CameraServo_SetTargetAngle(CAMERA_SERVO_CENTER_ANGLE_DEG);
 }
 
 void CameraServo_LookLeft(void)
 {
-  CameraServo_SetAngle(CAMERA_SERVO_LEFT_ANGLE_DEG);
+  CameraServo_SetTargetAngle(CAMERA_SERVO_LEFT_ANGLE_DEG);
 }
 
 void CameraServo_LookRight(void)
 {
-  CameraServo_SetAngle(CAMERA_SERVO_RIGHT_ANGLE_DEG);
+  CameraServo_SetTargetAngle(CAMERA_SERVO_RIGHT_ANGLE_DEG);
 }
 
 void CameraServo_CompensateCarLeftTurn(void)
@@ -114,4 +163,9 @@ void CameraServo_CompensateCarRightTurn(void)
 uint8_t CameraServo_GetAngle(void)
 {
   return camera_servo_angle_deg;
+}
+
+uint8_t CameraServo_GetTargetAngle(void)
+{
+  return camera_servo_target_angle_deg;
 }

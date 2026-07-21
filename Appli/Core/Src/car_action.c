@@ -43,3 +43,21 @@ void CarAction_TurnRight90(void)
   DebugUart_SendString(&huart1, "[CAR] turn right 90\r\n");
   CarControl_TurnAngle(-90.0f);
 }
+
+void CarAction_ServoLookLeft(void)
+{
+  DebugUart_SendString(&huart1, "[SERVO] look left\r\n");
+  CameraServo_LookLeft();
+}
+
+void CarAction_ServoLookRight(void)
+{
+  DebugUart_SendString(&huart1, "[SERVO] look right\r\n");
+  CameraServo_LookRight();
+}
+
+void CarAction_ServoCenter(void)
+{
+  DebugUart_SendString(&huart1, "[SERVO] center\r\n");
+  CameraServo_Center();
+}

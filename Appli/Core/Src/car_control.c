@@ -1,5 +1,4 @@
 #include "car_control.h"
-#include "camera_servo.h"
 #include "encoder.h"
 #include "motor_driver.h"
 #include "mpu9250.h"
@@ -26,8 +25,6 @@
 #define ANGLE_KI_HOLD            0.0f
 #define ANGLE_KD_HOLD            0.3f
 #define ANGLE_HOLD_CORR_LIMIT    500.0f
-
-#define CAMERA_TRACK_GAIN        -1.0f
 
 typedef enum
 {
@@ -119,17 +116,6 @@ static float Car_Normalize180(float angle)
   }
 
   return angle;
-}
-
-static void Car_UpdateCameraServoByYaw(float yaw_deg)
-{
-  float servo_angle = (float)CAMERA_SERVO_CENTER_ANGLE_DEG +
-                      yaw_deg * CAMERA_TRACK_GAIN;
-
-  servo_angle = Car_ClampFloat(servo_angle,
-                               (float)CAMERA_SERVO_LEFT_ANGLE_DEG,
-                               (float)CAMERA_SERVO_RIGHT_ANGLE_DEG);
-  CameraServo_SetAngle((uint8_t)(servo_angle + 0.5f));
 }
 
 static int16_t Car_ApplyDeadband(int16_t pwm)
@@ -231,7 +217,6 @@ static void Car_RunTurnAngle(void)
   }
 
   yaw = MPU9250_GetYawDeg();
-  Car_UpdateCameraServoByYaw(yaw);
   gyro_z = MPU9250_GetGyroZDps();
   yaw_error = Car_Normalize180(yaw_target_deg - yaw);
   abs_err = Car_Abs(yaw_error);
